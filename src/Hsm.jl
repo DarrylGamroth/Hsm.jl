@@ -296,17 +296,18 @@ function _generate_event_forwarder_check(world, source, T, self, types)
     ci = Tricks.create_codeinfo_with_returnvalue(
         [Symbol("#self#"), :types], [:T], (:T,), forwarder,
     )
+    table_edge = if VERSION >= v"1.12.0-DEV"
+        (signature, Core.methodtable)
+    else
+        (typeof(on_event!).name.mt, signature)
+    end
     if VERSION >= v"1.13.0-DEV"
         # Package images verify the whole lookup, including an empty or
         # ambiguous match set. This is the edge format used by ValSplit.
         methods = Tricks._methods(typeof(on_event!), T, nothing, world)
-        ci.edges = Any[signature, Core.methodtable, -length(methods), signature, methods...]
+        ci.edges = Any[table_edge..., -length(methods), signature, methods...]
     else
-        ci.edges = if VERSION >= v"1.12.0-DEV"
-            Any[signature, Core.methodtable]
-        else
-            Any[typeof(on_event!).name.mt, signature]
-        end
+        ci.edges = Any[table_edge...]
         match === nothing || push!(ci.edges, Core.Compiler.specialize_method(match))
     end
     return ci
