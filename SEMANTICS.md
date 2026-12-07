@@ -68,7 +68,7 @@ A throwing end-trace callback on a standalone `transition!` can still leave
 completion pending. The regression for a handler that throws after firing an
 edge covers `dispatch!`.
 
-The full Hsm suite passed 1,321 assertions in each of four runs on x86-64
+The full Hsm suite passed 1,360 assertions in each of four runs on x86-64
 Linux with one Julia thread and the standard system image. Julia 1.10.14 and
 1.13.4 each ran with registered ValSplit 0.1.2 and with patch `feeee09`.
 In the registered-dependency HSM-PERF-001 checks, a warmed Julia 1.10.14

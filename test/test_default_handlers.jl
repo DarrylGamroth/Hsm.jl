@@ -136,6 +136,18 @@ end
     @hsmdef mutable struct HandlerB <: HandlerFamily
         observed::Symbol
     end
+    # Hand-written subtypes inherit the family's Symbol interface without
+    # the concrete switch methods or lifecycle storage supplied by @hsmdef.
+    mutable struct ManualHandler <: HandlerFamily
+        current::Symbol
+        source::Symbol
+        observed::Symbol
+    end
+    Hsm.current(sm::ManualHandler) = sm.current
+    Hsm.current!(sm::ManualHandler, state::Symbol) = (sm.current = state)
+    Hsm.source(sm::ManualHandler) = sm.source
+    Hsm.source!(sm::ManualHandler, state::Symbol) = (sm.source = state)
+
     @statedef HandlerFamily :Outer
     @statedef HandlerFamily :Leaf :Outer
     @statedef HandlerFamily :Other :Outer
@@ -181,7 +193,7 @@ end
     Hsm.on_event!(sm::HandlerA, ::Val{:InheritedCatchall}, event::Symbol, payload::Number) =
         (sm.observed = :concrete_mixed; Hsm.EventHandled)
 
-    for sm in (HandlerA(:none), HandlerB(:none))
+    for sm in (HandlerA(:none), HandlerB(:none), ManualHandler(:Root, :Root, :none))
         Hsm.transition!(sm, :Leaf)
         @test Hsm.dispatch!(sm, :Observe) === Hsm.EventHandled
         @test sm.observed === :Leaf
@@ -212,5 +224,16 @@ end
             @test Hsm.on_event!(sm, Val(state), :Unknown, 1) === Hsm.EventHandled
             @test sm.observed === expected
         end
+    end
+
+    @finaldef ManualHandler :Done
+    @statedef ManualHandler :AwaitCompletion
+    @on_completion function (sm::ManualHandler, ::AwaitCompletion)
+        return Hsm.EventHandled
+    end
+    for target in (:Done, :AwaitCompletion)
+        sm = ManualHandler(:Root, :Root, :none)
+        @test_throws Hsm.HsmStateError Hsm.transition!(sm, target)
+        @test Hsm.current(sm) === Hsm.source(sm) === target
     end
 end

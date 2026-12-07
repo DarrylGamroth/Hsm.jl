@@ -2,6 +2,17 @@ using Test
 using Hsm
 
 @testset "Super Macro Tests" begin
+    @testset "Inherited handler signatures" begin
+        for call in (
+            :(@super 7 sm state),
+            :(@super on_unknown sm state),
+            :(@super on_event sm state event),
+            :(@super on_entry sm state event),
+        )
+            @test_throws ArgumentError macroexpand(@__MODULE__, call)
+        end
+    end
+
     @testset "on_event handler" begin
         @abstracthsmdef AbstractVehicle
 
