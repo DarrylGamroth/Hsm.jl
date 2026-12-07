@@ -21,7 +21,6 @@ export @on_history_default
 export @choice, @hsmdef, @abstracthsmdef, @statedef, @finaldef, @terminatedef
 export @historydef, @super
 export HsmMacroError, HsmStateError, HsmEventError
-export ValSplit
 
 """
     EventReturn

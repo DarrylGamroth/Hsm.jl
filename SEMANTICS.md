@@ -136,8 +136,8 @@ on Linux. It builds the machine image before installing the handler package.
 A fresh process loads both native images with cache creation disabled and
 checks the same machine instances before and after the handler import. The
 checks cover inherited and concrete handlers, typed payloads, catchalls, and
-a downstream `on_event!(sm, ::Val, ::Symbol, arg)` override. Hsm ships the
-patched ValSplit source at `feeee09` as `Hsm.ValSplit`. CI requires cached
+a downstream `on_event!(sm, ::Val, ::Symbol, arg)` override. Hsm uses the
+patched ValSplit source at `feeee09` internally. CI requires cached
 native dispatch code for `Int`, `Float64`, and `String` before the first
 event when loading an ordinary Hsm installation.
 
