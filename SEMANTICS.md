@@ -89,6 +89,12 @@ every feature, inheritance form, and macro spelling.
 
 ## Known gaps and out-of-scope semantics
 
+The [UML design review](docs/review/UML_DESIGN.md#observable-gaps) qualifies
+the implemented paths above. It records reproduced gaps for an inconsistent
+event-handler return (HSM-EVENT-001), active-state visibility during entry
+(HSM-STATE-001 and HSM-CHOICE-001), early return from a declared initial
+edge (HSM-STATE-001), and validation of a choice target outside its owner.
+
 | Gap | Disposition |
 |---|---|
 | Junction Pseudostates | Not implemented; use ordinary handler control flow or `@choice` when guards must be evaluated on arrival. |
