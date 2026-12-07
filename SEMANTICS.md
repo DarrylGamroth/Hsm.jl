@@ -13,19 +13,19 @@ returns that composite State until a later Transition leaves or reactivates it.
 | ID | Requirement | Source | Implementation | Verification | Status |
 |---|---|---|---|---|---|
 | HSM-RTC-001 | An accepted event completes its exit/effect/entry processing before another event is dispatched; reentrant dispatch and transitions are rejected. | UML 14.2.3.9; PSSM 8.5.2 | transition-phase guards, `dispatch!`, `_begin_transition!` | `test_handler_rules.jl` | Implemented |
-| HSM-STATE-001 | Initial activation follows the declared initial path and rejects targets outside its owner before running effects. A Transition exits active States from innermost to outermost, executes its effect, then enters target States from outermost to innermost. Transition kind is topology-derived: a composite source targeting its descendant is local and preserves the source State; a source-to-itself Transition is external and exits/re-enters the source; an event handler that performs its effect and returns `EventHandled` without selecting a Transition represents an internal Transition. Targeting an active containing State completes the source Region without reentry or default activation. | UML 14.2.3.8 and 14.2.3.9; PSSM 8.5.3 | `_transition_core!`, static state paths, `on_initial!`, handled event paths | `test_state_machine.jl`, `test_static_transitions.jl`, `test_tracing.jl`, `test_type_stability.jl`, `test_runtime_regressions.jl` | Implemented |
-| HSM-EVENT-001 | Event dispatch searches from the active leaf toward its ancestors. A specific handler takes precedence over a default handler; an unhandled event leaves the active configuration unchanged. | UML 14.2.3.9; PSSM 8.5.2 | `dispatch!`, ValSplit event boundary, handler registries | `test_state_machine.jl`, `test_default_handlers.jl`, `test_type_stability.jl` | Implemented |
+| HSM-STATE-001 | Initial activation follows the declared initial path and rejects targets outside its owner before running effects. A Transition exits active States from innermost to outermost, executes its effect, then enters target States from outermost to innermost. Exit and entry Behaviors see their own State in `current(sm)`. The effect sees the deepest retained ancestor or `:Root`. Transition kind is topology-derived: a composite source targeting its descendant is local and preserves the source State; a source-to-itself Transition is external and exits/re-enters the source; an event handler that performs its effect and returns `EventHandled` without selecting a Transition represents an internal Transition. Targeting an active containing State completes the source Region without reentry or default activation. | UML 14.2.3.8 and 14.2.3.9; PSSM 8.5.3 | `_transition_core!`, static state paths, `on_initial!`, handled event paths | `test_state_machine.jl`, `test_static_transitions.jl`, `test_active_state_visibility.jl`, `test_tracing.jl`, `test_type_stability.jl`, `test_runtime_regressions.jl` | Implemented |
+| HSM-EVENT-001 | Event dispatch searches from the active leaf toward its ancestors. A genuine `EventNotHandled` allows the next ancestor to handle the event. A fired edge consumes the event, including a self-transition. A handler that reports a miss after firing or returns another value raises `HsmEventError`. Applicable named DSL handlers take precedence over catchalls at the same State. | UML 14.2.3.9; PSSM 8.5.2 | `dispatch!`, transition phase, per-state event switch | `test_handler_rules.jl`, `test_state_machine.jl`, `test_default_handlers.jl`, `test_type_stability.jl` | Implemented |
 | HSM-EDGE-001 | A handler Transition has a static literal target while the public state/event representation remains `Symbol`. | Project performance contract | handler AST rewrite, `_StatePath`, ValSplit boundaries | `test_static_transitions.jl`, `test_type_stability.jl` | Implemented |
 | HSM-HANDLER-001 | Entry and exit Behaviors execute only within an already selected Transition and cannot initiate another Transition. Choice guards and Transition effects likewise cannot start reentrant transition processing or recursive dispatch. | UML 14.2.3.4.3 and 14.2.3.9; PSSM 8.5.3 | handler macro validation and transition-phase guards | `test_handler_rules.jl`, `test_choice.jl` | Implemented |
 | HSM-HIST-001 | Deep history restores the former active path, including a completed composite endpoint, without replaying defaults; shallow history restores the former direct child and follows its normal initial entry. | PSSM 8.5.7.4 | `transition_history!`, `_history_target`, static history target split | `test_history.jl`, `test_runtime_regressions.jl` | Implemented |
 | HSM-HIST-002 | History is recorded independently per owning composite State. A nested FinalState clears only its directly owning Region history; enclosing Regions remember the completed composite. Completion by an ancestor target retains the last nonfinal child history. With no stored history, an explicit default-history Transition is used when declared; otherwise normal initial entry is used. Incoming and default-edge effects execute in that order before target entry. | PSSM 8.5.7.4 | `@historydef`, `@on_history_default`, `_HistoryDefaultAction` | `test_history.jl`, `test_runtime_regressions.jl`, including independent-owner, nested-completion, and default-history cases | Implemented |
-| HSM-CHOICE-001 | Choice exits the source, runs its incoming effect, enters the containing State path if needed while preserving an already active owner, then evaluates all outgoing guards. | PSSM 8.5.7.3 | `@choice`, `_execute_static_choice_body!` | `test_choice.jl`, `test_runtime_regressions.jl` ordering and guard tests | Implemented |
+| HSM-CHOICE-001 | Choice exits the source, runs its incoming effect, enters the containing State path if needed while preserving an already active owner, then evaluates all outgoing guards with the owner visible in `current(sm)`. | PSSM 8.5.7.3 | `@choice`, `_execute_static_choice_body!` | `test_choice.jl`, `test_active_state_visibility.jl`, `test_runtime_regressions.jl` ordering and guard tests | Implemented |
 | HSM-CHOICE-002 | Choice always has an `else` edge and never becomes a stable active vertex. Only the selected outgoing effect and target entry execute. | UML 14.2; PSSM 8.5.7.3 | choice macro validation, `_choice_target_switch!` | `test_choice.jl` | Implemented |
 | HSM-CHOICE-003 | After all guards are evaluated, Hsm.jl selects the first enabled guarded edge in source order. | Project-defined deterministic ChoiceStrategy | generated selector in `_rewrite_choice_macro` | `test_choice.jl` | Implemented deviation |
 | HSM-FINAL-001 | A FinalState has no child States or State Behaviors. Entering it clears its Region's history. | UML 14.2; PSSM 8.5.3 and 8.5.5 | `@finaldef`, hierarchy validation, `_enter_final!` | `test_completion.jl` | Implemented |
 | HSM-FINAL-002 | A nested FinalState completes its owning composite State; a top-level FinalState completes the machine. A FinalState does not accept events. | PSSM 8.5.5 | `_enter_final!`, lifecycle state, final-aware `dispatch!` | `test_completion.jl` | Implemented |
 | HSM-COMP-001 | A simple State completes after synchronous entry, and a completed composite State generates a completion event scoped to that exact State. | PSSM 8.5.5 and 8.5.9 | `_schedule_simple_completion!`, `_schedule_completion!`, `@on_completion` | `test_completion.jl` | Implemented subset |
-| HSM-COMP-002 | Pending completion events are processed before a later external event; an unhandled completion event is discarded. | PSSM 8.4 and 8.5.9 | `_drain_completion_events!` | `test_completion.jl` | Implemented |
+| HSM-COMP-002 | Pending completion events run before a later external event, including when an event handler fails after firing an edge. An unhandled completion event is discarded. | PSSM 8.4 and 8.5.9 | `_drain_completion_events!` | `test_completion.jl`, `test_handler_rules.jl` | Implemented |
 | HSM-TERM-001 | A terminate target enters any required containing State path, terminates the entire machine without cleanup exits, and permits no later execution. | PSSM 8.5.7.1 | `@terminatedef`, `_enter_terminate!`, lifecycle guards | `test_terminate.jl` | Implemented adaptation |
 | HSM-ABSTRACT-001 | States, handlers, and Pseudostate registrations declared for an abstract machine family are inherited by each concrete subtype. Concrete handlers may specialize shared behavior, including for parametric families. | Project API contract | abstract-family registries and generated handler methods | `test_abstract_type.jl`, `test_abstract_features.jl`, `test_super_macro.jl` | Implemented |
 | HSM-MACRO-001 | Public macros preserve supported struct, `const` user-field, `where`, `@kwdef`, docstring, qualified-import, and lexical-scope forms and reject unsupported or unsafe syntax without partial transformation. | Project API and hygiene contract | macro parsers and scope-aware AST transformations | `test_macros.jl`, `test_macro_expansion.jl`, `test_hsmdef_edge_cases.jl`, `test_handler_rules.jl`, `test_docstrings.jl`, `test_macro_regressions.jl` | Implemented |
@@ -43,12 +43,55 @@ and MAIN-015's exported bindings now have attached documentation. MAIN-012 is
 resolved by explicitly documenting and testing the existing registration
 inventory contract; an effective dispatch graph is not claimed.
 
-HSM-PERF-001 retains one open exception: MAIN-001's ValSplit boundary allocates
-on Julia 1.10.12 with the freshly resolved dependency. Julia 1.13.3 retains the
-zero-byte contract on the tested concrete paths. At the user's direction,
-further Julia 1.10 allocation work is deferred; the declared minimum version and
-allocation assertions are retained. The verification evidence below does not
-claim that Julia 1.10 satisfies HSM-PERF-001.
+At that revision MAIN-001 remained open. The ValSplit event wrapper allocated
+on Julia 1.10.12 with the freshly resolved dependency. The tested Julia 1.13.3
+paths measured zero bytes.
+
+## Event consumption and visibility
+
+`@hsmdef` records when a handler fires an edge. A hand-written legacy machine
+without execution-phase storage can detect a declined transition only when
+the endpoint changes. The generated machines detect a fired self-transition
+as well.
+
+During traversal, each exit sees its own State until the Behavior returns.
+The effect sees the common ancestor, and each entry sees the State being
+entered. A choice guard and its outgoing effect see the choice owner. A
+callback failure during exit, effect, guard evaluation, or entry before
+target activation restores the previous `current` symbol. Callback side
+effects already performed are retained. Once target activation starts,
+failures during default initialization retain the endpoint reached.
+
+If both a dispatched handler and its pending completion throw, Julia reports
+the completion exception with the original exception in its exception stack.
+A throwing end-trace callback on a standalone `transition!` can still leave
+completion pending. The regression for a handler that throws after firing an
+edge covers `dispatch!`.
+
+The full Hsm suite passed 1,318 assertions in each of four runs on x86-64
+Linux with one Julia thread and the standard system image. Julia 1.10.14 and
+1.13.4 each ran with registered ValSplit 0.1.2 and with patch `feeee09`.
+In the registered-dependency HSM-PERF-001 checks, a warmed Julia 1.10.14
+leaf event previously allocated 64 bytes in two objects. With the positional
+event switch, the leaf and typed catchall each measured zero bytes and zero
+allocations on Julia 1.10.14 and 1.13.4. The visibility fixture warms the
+exact static ancestor, direct Symbol, and choice calls, reserves its trace
+buffer before each call, and checks the observed States. Each measured zero
+bytes and zero allocations on both versions. The suite checks inference and
+runs AllocCheck separately on concrete dispatch and history signatures.
+
+A separate `dispatch!(::Probe, ::Symbol, ::Int)` measurement alternated a
+declined leaf event handled by an ancestor's choice and an event returning
+to the starting leaf. Entry, exit, and effect callbacks checked `current(sm)`.
+After 1,500 warmup cycles, each of three batches of 100,000 dispatches had
+zero bytes and zero allocations. Batch means were 64–72 ns/event on 1.10.14
+and 19–21 ns/event on 1.13.4. These are single-machine timings.
+
+On Julia 1.13.4, importing a downstream handler package updated dispatch on
+existing instances with both registered ValSplit 0.1.2 and patched
+`feeee09`. The patch also passed the two checks for cached native dispatch
+specializations before the import. Registered 0.1.2 passed the behavior
+checks but did not pass those native-cache checks.
 
 ## Verification matrix
 
@@ -89,11 +132,11 @@ every feature, inheritance form, and macro spelling.
 
 ## Known gaps and out-of-scope semantics
 
-The [UML design review](docs/review/UML_DESIGN.md#observable-gaps) qualifies
-the implemented paths above. It records reproduced gaps for an inconsistent
-event-handler return (HSM-EVENT-001), active-state visibility during entry
-(HSM-STATE-001 and HSM-CHOICE-001), early return from a declared initial
-edge (HSM-STATE-001), and validation of a choice target outside its owner.
+The [release review](docs/review/UML_DESIGN.md#observable-gaps) records the
+original reproductions. UML-01 and UML-02 are covered by the event and
+visibility tests above. UML-03 remains open for early return from a declared
+initial edge. An invalid choice target outside its owner now raises
+`HsmStateError`, but validation still occurs after effects can run (UML-04).
 
 | Gap | Disposition |
 |---|---|

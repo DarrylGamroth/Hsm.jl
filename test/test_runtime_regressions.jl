@@ -258,6 +258,13 @@ Hsm.ancestor(::ManualSm, state::Symbol) = state === :Leaf ? :Owner : :Root
 Hsm.on_entry!(::ManualSm, ::Symbol) = nothing
 Hsm.on_exit!(sm::ManualSm, ::Symbol) = (sm.exits += 1; nothing)
 Hsm.on_initial!(sm::ManualSm, ::Symbol) = (sm.initials += 1; Hsm.EventHandled)
+function Hsm.on_event!(sm::ManualSm, state::Symbol, event::Symbol, arg)
+    if state === :Leaf && event === :Leave
+        Hsm.transition!(sm, :Outside)
+        return Hsm.EventNotHandled
+    end
+    return Hsm.EventHandled
+end
 
 # The enclosing test loops choose a callable at runtime. Measure inside a
 # concrete specialization so the loop's dynamic call on Julia 1.10 is
@@ -346,6 +353,10 @@ end
         end
     end
     @testset "Manual Symbol interfaces retain dynamic transitions" begin
+        declined = fixtures.ManualSm(:Leaf, :Leaf, 0, 0)
+        @test_throws Hsm.HsmEventError Hsm.dispatch!(declined, :Leave)
+        @test Hsm.current(declined) === Hsm.source(declined) === :Outside
+
         sm = fixtures.ManualSm(:Leaf, :Leaf, 0, 0)
         @test Hsm.transition!(sm, :Owner) === Hsm.EventHandled
         @test Hsm.current(sm) === :Owner

@@ -23,6 +23,7 @@ using ValSplit
     include("test_diagrams.jl")
     include("test_static_transitions.jl")
     include("test_handler_rules.jl")
+    include("test_active_state_visibility.jl")
     include("test_history.jl")
     include("test_choice.jl")
     include("test_completion.jl")

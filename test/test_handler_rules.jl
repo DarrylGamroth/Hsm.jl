@@ -225,3 +225,58 @@ end
     @test Hsm.current(qualified) === :QualifiedState
     @test qualified.value == 1
 end
+
+@testset "Only a genuine event miss reaches the parent" begin
+    @hsmdef mutable struct ConsumptionSm
+        parent_hits::Int
+        completions::Int
+    end
+    @statedef ConsumptionSm :Outer
+    @statedef ConsumptionSm :Leaf :Outer
+    @statedef ConsumptionSm :Outside
+
+    @on_initial function (sm::ConsumptionSm, ::Root)
+        return Hsm.transition!(sm, :Leaf)
+    end
+    @on_event function (sm::ConsumptionSm, ::Leaf, ::Leave, fire::Bool)
+        fire && Hsm.transition!(sm, :Outside)
+        return Hsm.EventNotHandled
+    end
+    @on_event function (sm::ConsumptionSm, ::Leaf, ::Reenter)
+        Hsm.transition!(sm, :Leaf)
+        return Hsm.EventNotHandled
+    end
+    @on_event function (sm::ConsumptionSm, ::Leaf, ::Invalid)
+        return nothing
+    end
+    @on_event function (sm::ConsumptionSm, ::Leaf, ::FailAfterLeave)
+        Hsm.transition!(sm, :Outside)
+        error("handler failed after taking its edge")
+    end
+    @on_event function (sm::ConsumptionSm, ::Outer, event::Any, arg)
+        sm.parent_hits += 1
+        return Hsm.EventHandled
+    end
+    @on_completion function (sm::ConsumptionSm, ::Outside)
+        sm.completions += 1
+        return Hsm.EventHandled
+    end
+
+    sm = ConsumptionSm(0, 0)
+    @test Hsm.dispatch!(sm, :Leave, false) === Hsm.EventHandled
+    @test sm.parent_hits == 1
+    @test_throws Hsm.HsmEventError Hsm.dispatch!(sm, :Invalid)
+    @test_throws Hsm.HsmEventError Hsm.dispatch!(sm, :Reenter)
+    @test Hsm.current(sm) === Hsm.source(sm) === :Leaf
+    @test_throws Hsm.HsmEventError Hsm.dispatch!(sm, :Leave, true)
+    @test Hsm.current(sm) === Hsm.source(sm) === :Outside
+    @test sm.parent_hits == 1
+    @test sm.completions == 1
+    @test Hsm.dispatch!(sm, :Unknown) === Hsm.EventNotHandled
+
+    sm = ConsumptionSm(0, 0)
+    @test_throws ErrorException Hsm.dispatch!(sm, :FailAfterLeave)
+    @test sm.completions == 1
+    @test sm.parent_hits == 0
+    @test Hsm.source(sm) === Hsm.current(sm) === :Outside
+end

@@ -65,7 +65,11 @@ struct DeepHistory <: HistoryKind end
 """
     current(sm)
 
-Get current state of state machine `sm`.
+Get the innermost active state of state machine `sm`. An exit Behavior sees
+its own state until it returns. A transition effect sees the innermost state
+that remains active, or `:Root` when no user state remains active. Each entry
+Behavior sees the state being entered. A choice guard sees the choice's
+containing State after its entry.
 
 # Implementation Example
 ```julia
@@ -95,7 +99,9 @@ function current! end
 """
     source(sm)
 
-Get source state of state machine `sm`.
+Get the state whose handler is being tried. An ancestor can handle an event
+while its descendant is active. Outside dispatch or transition processing,
+`source(sm)` equals [`current(sm)`](@ref).
 
 # Implementation Example
 ```julia
@@ -217,6 +223,8 @@ function on_exit! end
 Handle `event` in `state` of state machine `sm`.
 
 Return [`EventHandled`](@ref) if `event` was handled or [`EventNotHandled`](@ref) if `event` was not handled.
+A handler that takes a transition must return `EventHandled`. Returning the
+result of `transition!` satisfies this contract.
 
 # Example
 To define an event handler for `sm`=HsmTest, state=State_S1, `event`=:Event_D
@@ -570,6 +578,7 @@ function do_entry!(sm, s::Symbol, t::Symbol)
         return
     end
     do_entry!(sm, s, ancestor(sm, t))
+    current!(sm, t)
     trace_entry(sm, t)
     _run_entry_behavior!(sm, t)
     return
@@ -584,6 +593,7 @@ function do_exit!(sm, s::Symbol, t::Symbol)
         trace_exit(sm, s)
         _run_exit_behavior!(sm, s)
         s = ancestor(sm, s)
+        current!(sm, s)
     end
     return
 end
@@ -2019,7 +2029,7 @@ end
         end
     end
 
-    for state in exits
+    for (index, state) in enumerate(exits)
         state_node = QuoteNode(state)
         if state !== current && state in HISTORY_OWNERS
             push!(body.args, :(_record_static_history!(
@@ -2032,6 +2042,8 @@ end
         push!(body.args, :(trace_exit(sm, $state_node)))
         state in FINAL_STATES ||
             push!(body.args, :(on_exit!(sm, Val{$state_node}())))
+        parent = index == length(exits) ? lca : exits[index + 1]
+        push!(body.args, :(current!(sm, $(QuoteNode(parent)))))
     end
 
     push!(body.args, :(trace_transition_action(
@@ -2044,6 +2056,7 @@ end
     for state in entries
         state in TERMINATE_STATES && continue
         state_node = QuoteNode(state)
+        push!(body.args, :(current!(sm, $state_node)))
         push!(body.args, :(trace_entry(sm, $state_node)))
         state in FINAL_STATES ||
             push!(body.args, :(on_entry!(sm, Val{$state_node}())))
@@ -2055,16 +2068,18 @@ end
     else
         :(_activate_transition_target!(sm, Val{$target_node}(), initialize))
     end
-    append!(body.args, [
-        activation,
-        :(trace_transition_end(
-            sm,
-            $(QuoteNode(current)),
-            $target_node,
-        )),
-        :(nothing),
-    ])
-    return body
+    current_node = QuoteNode(current)
+    return quote
+        try
+            $body
+        catch
+            current!(sm, $current_node)
+            rethrow()
+        end
+        $activation
+        trace_transition_end(sm, $current_node, $target_node)
+        nothing
+    end
 end
 
 # Choice Pseudostates
@@ -2262,7 +2277,7 @@ end
     owner_path::O,
     ::Val{TARGETS},
 ) where {HISTORY_OWNERS,R<:Val,Q<:Val,FI<:Function,FS<:Function,C<:_StatePath,S<:_StatePath,O<:_StatePath,TARGETS}
-    current, owner, _, exits, owner_entries = try
+    current, owner, lca, exits, owner_entries = try
         _static_transition_paths_from_types(C, S, O, false)
     catch error
         message = sprint(showerror, error)
@@ -2275,7 +2290,7 @@ end
         $(QuoteNode(current)),
         $(QuoteNode(owner)),
     )))
-    for state in exits
+    for (index, state) in enumerate(exits)
         state_node = QuoteNode(state)
         if state !== current && state in HISTORY_OWNERS
             push!(body.args, :(_record_static_history!(
@@ -2291,11 +2306,14 @@ end
             sm,
             Val{$state_node}(),
         )))
+        parent = index == length(exits) ? lca : exits[index + 1]
+        push!(body.args, :(current!(sm, $(QuoteNode(parent)))))
     end
 
     push!(body.args, :(incoming()))
     for state in owner_entries
         state_node = QuoteNode(state)
+        push!(body.args, :(current!(sm, $state_node)))
         push!(body.args, :(trace_entry(sm, $state_node)))
         push!(body.args, :(_run_static_entry_behavior!(
             final_states,
@@ -2304,24 +2322,28 @@ end
         )))
     end
 
-    selected = gensym("choice_target")
-    push!(body.args, :($selected = selector()))
-    push!(body.args, :(trace_choice_selected(
-        sm,
-        $(QuoteNode(current)),
-        $selected,
-    )))
-    push!(body.args, :(_choice_target_switch!(
-        Val{$(QuoteNode(TARGETS))}(),
-        sm,
-        $selected,
-        owner_path,
-        Val{$(QuoteNode(current))}(),
-        final_states,
-        terminate_states,
-    )))
-    push!(body.args, :(nothing))
-    return body
+    current_node = QuoteNode(current)
+    return quote
+        local selected
+        try
+            $body
+            selected = selector()
+            trace_choice_selected(sm, $current_node, selected)
+        catch
+            current!(sm, $current_node)
+            rethrow()
+        end
+        _choice_target_switch!(
+            Val{$(QuoteNode(TARGETS))}(),
+            sm,
+            selected,
+            owner_path,
+            Val{$current_node}(),
+            final_states,
+            terminate_states,
+        )
+        nothing
+    end
 end
 
 @generated function _choice_target_switch!(
@@ -2334,6 +2356,7 @@ end
     terminate_states::Q,
 ) where {TARGETS,O<:_StatePath,CURRENT,R<:Val,Q<:Val}
     fallback = quote
+        current!(sm, $(QuoteNode(CURRENT)))
         throw(HsmStateError(
             "Choice selector returned undeclared target $selected",
         ))
@@ -2378,30 +2401,38 @@ end
     end
     owner = first(owner_symbols)
     target = first(target_symbols)
-    target === owner && return :(throw(HsmStateError(
-        "Choice target $target must be below its owner $owner",
-    )))
     owner_index = findfirst(==(owner), target_symbols)
-    owner_index === nothing && return :(throw(HsmStateError(
-        "Choice target $target is not below its owner $owner",
-    )))
+    if owner_index === nothing || owner_index == 1
+        message = "Choice target $target must be below its owner $owner"
+        return quote
+            current!(sm, $(QuoteNode(CURRENT)))
+            throw(HsmStateError($message))
+        end
+    end
     entries = reverse(target_symbols[1:(owner_index - 1)])
 
     body = Expr(:block)
     for state in entries
         state in TERMINATE_STATES && continue
         state_node = QuoteNode(state)
+        push!(body.args, :(current!(sm, $state_node)))
         push!(body.args, :(trace_entry(sm, $state_node)))
         state in FINAL_STATES ||
             push!(body.args, :(on_entry!(sm, Val{$state_node}())))
     end
     target_node = QuoteNode(target)
-    append!(body.args, [
-        :(_activate_target!(sm, Val{$target_node}())),
-        :(trace_choice_end(sm, $(QuoteNode(CURRENT)), $target_node)),
-        :(nothing),
-    ])
-    return body
+    current_node = QuoteNode(CURRENT)
+    return quote
+        try
+            $body
+        catch
+            current!(sm, $current_node)
+            rethrow()
+        end
+        _activate_target!(sm, Val{$target_node}())
+        trace_choice_end(sm, $current_node, $target_node)
+        nothing
+    end
 end
 
 @inline function _validate_history_owner(sm, owner::Val{OWNER}) where {OWNER}
@@ -2861,6 +2892,8 @@ function _execute_dynamic_transition!(
     initialize::Val=Val(true),
 ) where {F<:Function,INTERNAL}
     previous_phase = _begin_transition!(sm, internal)
+    c = nothing
+    traversed = false
     try
         c = current(sm)
         s = source(sm)
@@ -2892,6 +2925,7 @@ function _execute_dynamic_transition!(
         else
             do_entry!(sm, lca, t)
         end
+        traversed = true
 
         if s !== t && t === lca
             _complete_region_symbol_switch!(Val(_registered_states(typeof(sm))), sm, t)
@@ -2902,6 +2936,9 @@ function _execute_dynamic_transition!(
         end
         trace_transition_end(sm, c, t)
     finally
+        if !traversed && c !== nothing
+            current!(sm, c)
+        end
         _finish_transition!(sm, previous_phase)
     end
     return nothing
@@ -2997,14 +3034,21 @@ dispatch or transition is active throws [`HsmEventError`](@ref). Completion
 events generated during the step are processed before this call returns and
 before another external event can be dispatched. Completed or terminated
 machines reject dispatch with `HsmEventError`.
+
+Only [`EventNotHandled`](@ref) from a handler that took no transition passes
+the event to an ancestor. A handler that returns an invalid value or declines
+an event after firing a transition raises `HsmEventError`. A transition that
+already fired retains its outcome, including any resulting completion.
+Legacy manual machines without transition-phase storage can detect a
+declined transition only when its endpoint changes.
 """
 function dispatch!(sm, event::Symbol, arg=nothing)
     previous_phase = _begin_dispatch!(sm)
     dispatch_result = EventNotHandled
-
     try
         trace_dispatch_start(sm, event, arg)
-        s = current(sm)
+        active = current(sm)
+        s = active
 
         # Find the main source state by calling on_event! until the event is handled.
         # source(sm) is dispatch-local transition context; outside dispatch it must
@@ -3018,18 +3062,31 @@ function dispatch!(sm, event::Symbol, arg=nothing)
                 on_event!(sm, s, event, arg)
             end
             trace_dispatch_result(sm, s, event, result)
-            if result == EventHandled
+            if result === EventHandled
                 dispatch_result = EventHandled
                 break
             end
-            s != :Root || break
+            result === EventNotHandled || throw(HsmEventError(
+                "on_event! for $s and $event returned an invalid result",
+            ))
+            phase = _transition_phase(sm)
+            # Legacy machines without phase storage can still detect a changed endpoint.
+            if phase === _EVENT_TRANSITION_CONSUMED ||
+               (phase === _TRANSITION_IDLE && current(sm) !== active)
+                throw(HsmEventError(
+                    "on_event! for $s and $event returned EventNotHandled after taking a transition",
+                ))
+            end
+            s === :Root && break
             s = ancestor(sm, s)
         end
     finally
         source!(sm, current(sm))
         _finish_dispatch!(sm, previous_phase)
+        # A handler may throw after its transition entered a state. Its
+        # completion still belongs to this run-to-completion step.
+        _drain_completion_events!(sm)
     end
-    _drain_completion_events!(sm)
     return dispatch_result
 end
 
