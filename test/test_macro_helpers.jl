@@ -344,7 +344,7 @@ import Hsm: process_macro_arguments, process_state_argument, process_event_argum
         end
 
         @testset "Any event handler" begin
-            # Test with an Any event type (which uses ValSplit for dispatch)
+            # Test with an Any event type (state-specific fallback)
             smarg = :sm
             smtype = :TestSm
             new_args = [
@@ -368,10 +368,9 @@ import Hsm: process_macro_arguments, process_state_argument, process_event_argum
             # Test that the string representation contains key components for Any event handling
             handler_str = string(handler_impl)
             @test occursin("function", handler_str)
-            @test occursin("Hsm.on_event!", handler_str)
-            @test occursin("Val(", handler_str)  # Val(event::Symbol) is used for dynamic dispatch
-            @test occursin("EventNotHandled", handler_str)  # Should include catch-all handler
-            @test occursin("valsplit", lowercase(handler_str))  # Should use ValSplit macro
+            @test occursin("Hsm._on_event_fallback!", handler_str)
+            @test occursin("Val{:StateA}", handler_str)
+            @test occursin("event::Symbol", handler_str)
         end
     end
 end

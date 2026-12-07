@@ -266,8 +266,8 @@ implementation does nothing.
 """
 @inline on_history_default!(@nospecialize(sm), owner::Val, kind::HistoryKind) = nothing
 
-# Fallbacks used by the ValSplit-generated Symbol dispatch methods. Keeping the
-# ValSplit wrapper stable lets downstream packages add generic handlers without
+# Fallbacks used by the generated Symbol dispatch methods. Keeping the
+# wrappers stable lets downstream packages add generic handlers without
 # overwriting a method during precompilation.
 @inline _on_initial_fallback!(@nospecialize(sm), state::Symbol) = EventHandled
 @inline _on_entry_fallback!(@nospecialize(sm), state::Symbol) = nothing
@@ -275,6 +275,52 @@ implementation does nothing.
 @inline _on_event_fallback!(@nospecialize(sm), state::Symbol, event::Symbol, arg) = EventNotHandled
 @inline _on_event_fallback!(sm, ::Val{STATE}, event::Symbol, arg) where {STATE} =
     _on_event_fallback!(sm, STATE, event, arg)
+
+# ValSplit discovers the applicable names and records method dependencies.
+# The positional switch calls handlers directly to avoid boxing in ValSplit's
+# general-purpose call wrapper on Julia 1.10.
+#
+# Preserve the generated interface's admission rule. Named handlers anywhere
+# in the family and state-specific catchalls can put a state in the outer
+# switch. A mixed Val-state/Symbol-event override can intercept that state
+# once selected. The inner switch then uses the actual machine and payload.
+@inline function _event_by_state!(
+    ::Type{Family}, sm, state::Symbol, event, arg::Payload,
+) where {Family,Payload}
+    # Keep the outer wrapper's original arg::Payload binding. For a type
+    # object this may be DataType, while the inner lookup can use Type{T}.
+    handlers = ValSplit.valarg_params(
+        on_event!, Tuple{Family,Val,Val,Payload}, 2, Symbol,
+    )
+    defaults = ValSplit.valarg_params(
+        _on_event_fallback!, Tuple{Family,Val,Symbol,Payload}, 2, Symbol,
+    )
+    return _event_by_state!(Val(handlers), Val(defaults), sm, state, event, arg)
+end
+
+@generated function _event_by_state!(
+    ::Val{HANDLERS}, ::Val{DEFAULTS}, sm, state, event, arg,
+) where {HANDLERS,DEFAULTS}
+    names = union(HANDLERS, DEFAULTS)
+    other = :(_on_event_fallback!(sm, state, event, arg))
+    return foldr(names; init=other) do name, next
+        literal = QuoteNode(name)
+        :(state === $literal ? on_event!(sm, Val($literal), event, arg) : $next)
+    end
+end
+
+@inline function _event_by_name!(sm::SM, state::S, event, arg) where {SM,S<:Val}
+    names = ValSplit.valarg_params(on_event!, Tuple{SM,S,Val,Core.Typeof(arg)}, 3, Symbol)
+    return _event_by_name!(Val(names), sm, state, event, arg)
+end
+
+@generated function _event_by_name!(::Val{NAMES}, sm, state, event, arg) where {NAMES}
+    other = :(_on_event_fallback!(sm, state, event, arg))
+    return foldr(NAMES; init=other) do name, next
+        literal = QuoteNode(name)
+        :(event === $literal ? on_event!(sm, state, Val($literal), arg) : $next)
+    end
+end
 
 # --- Tracing hooks (internal, opt-in via multiple dispatch) ---
 # Default implementations are no-ops and get inlined away.

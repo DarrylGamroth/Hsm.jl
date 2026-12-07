@@ -104,3 +104,113 @@ using Hsm
     end
 
 end
+
+@testset "Any-state named event on an ancestor with handlers" begin
+    @hsmdef mutable struct GenericAncestorSm
+        handled_at::Symbol
+    end
+    @statedef GenericAncestorSm :Parent
+    @statedef GenericAncestorSm :Leaf :Parent
+    @on_initial function (sm::GenericAncestorSm, ::Root)
+        Hsm.transition!(sm, :Leaf)
+    end
+    @on_event function (sm::GenericAncestorSm, ::Parent, ::Other)
+        Hsm.EventHandled
+    end
+    @on_event function (sm::GenericAncestorSm, state::Any, ::Observe)
+        sm.handled_at = Hsm.source(sm)
+        Hsm.EventHandled
+    end
+
+    sm = GenericAncestorSm(:none)
+    @test Hsm.dispatch!(sm, :Observe) === Hsm.EventHandled
+    @test sm.handled_at === :Parent
+    @test Hsm.source(sm) === Hsm.current(sm) === :Leaf
+end
+
+@testset "Inherited state selection and mixed Symbol overrides" begin
+    @abstracthsmdef HandlerFamily
+    @hsmdef mutable struct HandlerA <: HandlerFamily
+        observed::Symbol
+    end
+    @hsmdef mutable struct HandlerB <: HandlerFamily
+        observed::Symbol
+    end
+    @statedef HandlerFamily :Outer
+    @statedef HandlerFamily :Leaf :Outer
+    @statedef HandlerFamily :Other :Outer
+    @statedef HandlerFamily :TypedLeaf :Outer
+    @statedef HandlerFamily :PayloadLeaf :Outer
+    @statedef HandlerFamily :ConcreteCatchall :Outer
+    @statedef HandlerFamily :InheritedCatchall :Outer
+    @on_event function (sm::HandlerFamily, ::TypedLeaf, ::OnlyFloat, payload::Type{Float64})
+        Hsm.EventHandled
+    end
+    @on_event function (sm::HandlerA, ::Leaf, ::OnlyA)
+        Hsm.EventHandled
+    end
+    @on_event function (sm::HandlerFamily, ::Outer, ::OnlyOuter)
+        Hsm.EventHandled
+    end
+    @on_event function (sm::HandlerFamily, state::Any, ::Observe)
+        sm.observed = Hsm.source(sm)
+        Hsm.EventHandled
+    end
+    @on_event function (sm::HandlerFamily, ::PayloadLeaf, event::Any, payload::Number)
+        sm.observed = event
+        return Hsm.EventHandled
+    end
+    @on_event function (sm::HandlerA, ::PayloadLeaf, ::Update, payload::Int)
+        sm.observed = :TypedUpdate
+        return Hsm.EventHandled
+    end
+    Hsm.on_event!(sm::HandlerFamily, ::Val{:Other}, event::Symbol, payload) =
+        (sm.observed = :mixed; Hsm.EventHandled)
+    Hsm.on_event!(sm::HandlerFamily, ::Val{:ConcreteCatchall}, event::Symbol, payload::Number) =
+        (sm.observed = :inherited_mixed; Hsm.EventHandled)
+    @on_event function (sm::HandlerA, ::ConcreteCatchall, event::Any, ::N) where {N<:Number}
+        sm.observed = event
+        return Hsm.EventHandled
+    end
+    @on_event function (
+        sm::HandlerFamily, ::InheritedCatchall, event::Any, payload::N,
+    ) where {N<:Number}
+        sm.observed = event
+        return Hsm.EventHandled
+    end
+    Hsm.on_event!(sm::HandlerA, ::Val{:InheritedCatchall}, event::Symbol, payload::Number) =
+        (sm.observed = :concrete_mixed; Hsm.EventHandled)
+
+    for sm in (HandlerA(:none), HandlerB(:none))
+        Hsm.transition!(sm, :Leaf)
+        @test Hsm.dispatch!(sm, :Observe) === Hsm.EventHandled
+        @test sm.observed === :Leaf
+        Hsm.transition!(sm, :Other)
+        @test Hsm.dispatch!(sm, :Observe) === Hsm.EventHandled
+        @test sm.observed === :Outer
+        @test Hsm.on_event!(sm, Val(:Other), :Observe, nothing) === Hsm.EventHandled
+        @test sm.observed === :mixed
+        Hsm.transition!(sm, :TypedLeaf)
+        @test Hsm.dispatch!(sm, :Observe, Int) === Hsm.EventHandled
+        @test sm.observed === :TypedLeaf
+        Hsm.transition!(sm, :PayloadLeaf)
+        @test Hsm.dispatch!(sm, :Update, 1) === Hsm.EventHandled
+        @test sm.observed === (sm isa HandlerA ? :TypedUpdate : :Update)
+        @test Hsm.dispatch!(sm, :Update, 1.5) === Hsm.EventHandled
+        @test sm.observed === :Update
+        @test Hsm.dispatch!(sm, :Unknown, 1) === Hsm.EventHandled
+        @test sm.observed === :Unknown
+        @test Hsm.dispatch!(sm, :Unknown, "inapplicable") === Hsm.EventNotHandled
+        for (state, expected) in (
+            (:ConcreteCatchall, sm isa HandlerA ? :Unknown : :inherited_mixed),
+            (:InheritedCatchall, sm isa HandlerA ? :concrete_mixed : :Unknown),
+        )
+            Hsm.transition!(sm, state)
+            @test Hsm.dispatch!(sm, :Unknown, 1) === Hsm.EventHandled
+            @test sm.observed === expected
+            sm.observed = :none
+            @test Hsm.on_event!(sm, Val(state), :Unknown, 1) === Hsm.EventHandled
+            @test sm.observed === expected
+        end
+    end
+end
