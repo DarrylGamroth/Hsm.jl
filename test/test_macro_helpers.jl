@@ -1,6 +1,5 @@
 using Test
 using Hsm
-using ValSplit
 using MacroTools
 
 # Import the helper functions from the Hsm module to make them available for testing

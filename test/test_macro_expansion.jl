@@ -1,6 +1,5 @@
 using Test
 using Hsm
-using ValSplit
 
 # Define abstract types needed for tests
 abstract type AbstractType end

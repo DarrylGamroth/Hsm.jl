@@ -1,6 +1,6 @@
 using Test
 using Hsm
-using ValSplit
+using Hsm.ValSplit: @valsplit
 
 @testset "Core functionality" begin
     # Execution state is publicly queryable, but its mutation hooks must remain

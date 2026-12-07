@@ -1,0 +1,6 @@
+name = "DispatchMachine"
+uuid = "d15fcf94-2da1-4e66-9b8d-5b3c48849b06"
+version = "0.1.0"
+
+[deps]
+Hsm = "ae4ab49b-60bf-4949-b8fd-fb49b1a0d067"

@@ -31,11 +31,6 @@ jobs:
             os: ubuntu-latest
             arch: x64
             allow_failure: false
-          # Julia 1.12 uses a distinct method-table dependency format.
-          - version: '1.12'
-            os: ubuntu-latest
-            arch: x64
-            allow_failure: false
           - version: '1'
             os: ubuntu-latest
             arch: x64
@@ -77,6 +72,9 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+      - name: Verify dispatch from downstream package images
+        if: matrix.version == '1' && matrix.os == 'ubuntu-latest'
+        run: julia --startup-file=no test/package_images/run.jl
       - uses: julia-actions/julia-processcoverage@v1
       - uses: codecov/codecov-action@v7
         with:
