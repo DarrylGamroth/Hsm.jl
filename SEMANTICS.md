@@ -68,7 +68,7 @@ A throwing end-trace callback on a standalone `transition!` can still leave
 completion pending. The regression for a handler that throws after firing an
 edge covers `dispatch!`.
 
-The full Hsm suite passed 1,375 assertions in each of four runs on x86-64
+The full Hsm suite passed in each of four runs on x86-64
 Linux with one Julia thread and the standard system image. Julia 1.10.14 and
 1.13.4 each ran with registered ValSplit 0.1.2 and with patch `feeee09`.
 In the registered-dependency HSM-PERF-001 checks, a warmed Julia 1.10.14
@@ -105,9 +105,11 @@ of 30,000 cycles each allocated zero bytes and zero objects on both versions aft
 1,000 warmup cycles. Batch means ranged from 862–1,264 ns/cycle on 1.10.14
 and 143–417 ns/cycle on 1.13.4 on a shared host. The regression in
 `test_nested_dispatch_allocations.jl` checks both leaf and ancestor
-forwarding, the states and effects on both instances, reentrancy rejection,
-and a late downstream override. It also covers dispatch between two concrete
-types in the same abstract family.
+forwarding, the states and effects on both instances, and reentrancy rejection.
+It checks that a late override takes effect, that ambiguous downstream methods
+raise `MethodError`, and that a more specific method resolves the ambiguity on
+the same instance. It also covers dispatch between two concrete types in the
+same abstract family.
 
 An isolated comparison against Hsm 0.3.3 ran the RTC MediaSession and HSM
 allocation tests at RTC commit `9e23f865`, on Julia 1.13.4 with ValSplit

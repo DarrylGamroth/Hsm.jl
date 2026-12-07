@@ -296,13 +296,13 @@ function _generate_event_forwarder_check(world, source, T, self, types)
     ci = Tricks.create_codeinfo_with_returnvalue(
         [Symbol("#self#"), :types], [:T], (:T,), forwarder,
     )
-    @static if VERSION >= v"1.13.0-DEV"
+    if VERSION >= v"1.13.0-DEV"
         # Package images verify the whole lookup, including an empty or
         # ambiguous match set. This is the edge format used by ValSplit.
         methods = Tricks._methods(typeof(on_event!), T, nothing, world)
         ci.edges = Any[signature, Core.methodtable, -length(methods), signature, methods...]
     else
-        ci.edges = @static if VERSION >= v"1.12.0-DEV"
+        ci.edges = if VERSION >= v"1.12.0-DEV"
             Any[signature, Core.methodtable]
         else
             Any[typeof(on_event!).name.mt, signature]
@@ -320,9 +320,10 @@ function _is_event_forwarder(method::Method)
     end
 end
 
+# Lowering consumes both metadata nodes. Execution is counted in the generator above.
 @eval function _uses_event_forwarder(@nospecialize(types::Type{T})) where {T<:Tuple}
-    $(Expr(:meta, :generated, _generate_event_forwarder_check))
-    $(Expr(:meta, :generated_only))
+    $(Expr(:meta, :generated, _generate_event_forwarder_check)) # COV_EXCL_LINE
+    $(Expr(:meta, :generated_only)) # COV_EXCL_LINE
 end
 
 # A tuple lists this state's named events. `nothing` preserves a mixed
@@ -385,9 +386,7 @@ function _event_name_switch_body(names, state=:state)
 end
 
 # Manual machines using handler macros also have a default switch.
-@generated function _event_state_switch!(
-    ::Val{Plan}, sm, state, event, arg,
-) where {Plan}
+@generated function _event_state_switch!(::Val{Plan}, sm, state, event, arg) where {Plan}
     return _event_state_switch_body(Plan)
 end
 

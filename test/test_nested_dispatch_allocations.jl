@@ -141,4 +141,19 @@ end
     @test parent.total == 15 && child.total == 18
 end
 
+@testset "Ambiguous downstream handler and its resolution" begin
+    peer = Peer(nothing, 0)
+    # The Waiting catchall specializes the state. This override specializes
+    # the payload, so neither mixed method is more specific than the other.
+    @eval Hsm.on_event!(::Peer, ::Val, ::Symbol, ::Int) = Hsm.EventNotHandled
+    @test_throws MethodError Base.invokelatest(Hsm.dispatch!, peer, :LeafWork, 3)
+    @test Hsm.source(peer) === Hsm.current(peer) === :Waiting
+
+    @eval @generated function Hsm.on_event!(sm::Peer, ::Val{:Waiting}, ::Symbol, n::Int)
+        return :(sm.total += n; Hsm.EventHandled)
+    end
+    @test Base.invokelatest(Hsm.dispatch!, peer, :LeafWork, 3) === Hsm.EventHandled
+    @test peer.total == 3
+end
+
 end
