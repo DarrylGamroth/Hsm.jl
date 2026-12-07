@@ -1106,7 +1106,7 @@ function generate_any_event_handler(smarg, smtype, new_args, full_body, event_na
     isempty(clauses) || (signature = Expr(:where, signature, clauses...))
     call = Expr(:call, GlobalRef(@__MODULE__, :_event_by_name!),
         smarg, state_arg, event_name, payload_arg)
-    wrapper = Expr(:function, signature, Expr(:block, call))
+    wrapper = Expr(:function, signature, Expr(:block, Expr(:meta, :hsm_event_forwarder), call))
     return quote
         $handler
         Base.@inline $wrapper
@@ -2592,9 +2592,9 @@ function create_state_machine_concrete_interface(
     # its own switch methods avoids boxing across that call.
     interface_methods = quote
         Base.@generated function Hsm._event_state_switch!(
-            ::Base.Val{Handlers}, ::Base.Val{Defaults}, sm::$struct_name, state, event, arg,
-        ) where {Handlers,Defaults}
-            return Hsm._event_state_switch_body(Handlers, Defaults)
+            ::Base.Val{Plan}, sm::$struct_name, state, event, arg,
+        ) where {Plan}
+            return Hsm._event_state_switch_body(Plan)
         end
         Base.@generated function Hsm._event_name_switch!(
             ::Base.Val{Names}, sm::$struct_name, state, event, arg,
@@ -2791,8 +2791,10 @@ function create_state_machine_abstract_interface(interface_type)
     push!(interface_methods.args, quote
         Base.@inline Hsm.on_event!(sm::$interface_type, state::Base.Symbol, event::Base.Symbol, arg) =
             Hsm._event_by_state!($interface_type, sm, state, event, arg)
-        Base.@inline Hsm.on_event!(sm::$interface_type, state::Base.Val, event::Base.Symbol, arg) =
-            Hsm._event_by_name!(sm, state, event, arg)
+        Base.@inline function Hsm.on_event!(sm::$interface_type, state::Base.Val, event::Base.Symbol, arg)
+            $(Expr(:meta, :hsm_event_forwarder))
+            return Hsm._event_by_name!(sm, state, event, arg)
+        end
     end)
 
     # Default ancestor method with error

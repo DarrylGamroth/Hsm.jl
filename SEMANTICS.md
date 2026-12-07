@@ -68,7 +68,7 @@ A throwing end-trace callback on a standalone `transition!` can still leave
 completion pending. The regression for a handler that throws after firing an
 edge covers `dispatch!`.
 
-The full Hsm suite passed 1,360 assertions in each of four runs on x86-64
+The full Hsm suite passed 1,375 assertions in each of four runs on x86-64
 Linux with one Julia thread and the standard system image. Julia 1.10.14 and
 1.13.4 each ran with registered ValSplit 0.1.2 and with patch `feeee09`.
 In the registered-dependency HSM-PERF-001 checks, a warmed Julia 1.10.14
@@ -87,16 +87,27 @@ After 1,500 warmup cycles, each of three batches of 100,000 dispatches had
 zero bytes and zero allocations. Batch means were 65–67 ns/event on 1.10.14
 and 19–21 ns/event on 1.13.4. These are single-machine timings.
 
-Each concrete `@hsmdef` type owns its state and event switch methods. This
-keeps a call from one machine type's handler into another machine type's
-`dispatch!` from boxing the payload or result in the tested paths.
-`test_nested_dispatch_allocations.jl` exercises two concrete types in the
-same abstract family, with a shared payload type and ancestor handling.
-The warmed cycle allocated zero bytes on both Julia versions. Dispatch from
-a handler to a **different instance of the same concrete type** has a known
-limitation. A separate three-event cycle allocated 96 bytes on 1.10.14 and
-48 bytes on 1.13.4. The same cycle allocated 768 bytes on 1.13.4 with Hsm
-0.3.3. Recursive dispatch to the active instance remains an error.
+Each concrete `@hsmdef` type owns its event switch. When Hsm supplies the
+forwarding method for a State and payload, the switch selects the State and
+event in one method and calls the handler directly. This avoids boxing when
+a handler dispatches to another instance of its own type. A downstream
+`on_event!(sm, ::Val, ::Symbol, arg)` override retains its normal dispatch
+precedence, including when it is added after the switch has compiled.
+Dispatch back into an instance already processing an event raises
+`HsmEventError`.
+
+The original three-event cycle used `dispatch!(::Peer, ::Symbol, ::Receipt)`
+to forward work to a peer, complete the parent, and reset it. On `9742bb8`,
+the call between the two switches boxed three `Receipt` payloads and three
+`EventReturn` results on Julia 1.10.14 (96 bytes). On 1.13.4 it boxed
+three `EventReturn` results (48 bytes). With the combined switch, five batches
+of 30,000 cycles each allocated zero bytes and zero objects on both versions after
+1,000 warmup cycles. Batch means ranged from 862–1,264 ns/cycle on 1.10.14
+and 143–417 ns/cycle on 1.13.4 on a shared host. The regression in
+`test_nested_dispatch_allocations.jl` checks both leaf and ancestor
+forwarding, the states and effects on both instances, reentrancy rejection,
+and a late downstream override. It also covers dispatch between two concrete
+types in the same abstract family.
 
 An isolated comparison against Hsm 0.3.3 ran the RTC MediaSession and HSM
 allocation tests at RTC commit `9e23f865`, on Julia 1.13.4 with ValSplit
@@ -105,6 +116,12 @@ allocation tests at RTC commit `9e23f865`, on Julia 1.13.4 with ValSplit
 payload scenarios and eight Stop/Quit cases measured zero bytes and zero
 allocations from warmed owner-side submission through reply delivery. The
 Stop/Quit cases cover Ready and Running on both startup paths.
+
+With the combined switch, the same RTC suite passed all 8,148 assertions
+and all eight Stop/Quit paths again measured zero allocations through reply
+delivery. The RTC native package image grew from 102,203,408 to 105,311,448
+bytes (+3.0%) against the runtime source at `9742bb8`, with Julia 1.13.4,
+the standard system image, and ValSplit `feeee09`.
 
 On Julia 1.13.4, importing a downstream handler package updated dispatch on
 existing instances with both registered ValSplit 0.1.2 and patched
