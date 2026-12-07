@@ -131,6 +131,16 @@ existing instances with both registered ValSplit 0.1.2 and patched
 specializations before the import. Registered 0.1.2 passed the behavior
 checks but did not pass those native-cache checks.
 
+Stable Julia CI runs `julia --startup-file=no test/package_images/run.jl`
+on Linux. It builds the machine image before installing the handler package.
+A fresh process loads both native images with cache creation disabled and
+checks the same machine instances before and after the handler import. The
+checks cover inherited and concrete handlers, typed payloads, catchalls, and
+a downstream `on_event!(sm, ::Val, ::Symbol, arg)` override. Both the
+registered dependency and the test-only ValSplit patch run the behavior
+checks. With `feeee09`, CI also requires cached native dispatch code for
+`Int`, `Float64`, and `String` before the first event.
+
 ## Verification matrix
 
 The test suite uses focused feature tests plus representative integration
