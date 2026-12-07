@@ -2577,8 +2577,7 @@ end
         source_field,
     )
 
-Create Expr block defining the Hsm concrete interface methods that access struct-specific fields.
-These methods must be defined on the concrete type because each struct has unique gensym'd field names.
+Define the concrete machine's field accessors and event switches.
 """
 function create_state_machine_concrete_interface(
     struct_name,
@@ -2589,8 +2588,20 @@ function create_state_machine_concrete_interface(
     current_field,
     source_field,
 )
-    # Create the interface methods as expressions
-    interface_methods = Expr(:block)
+    # A handler can dispatch to a second machine. Giving each concrete type
+    # its own switch methods avoids boxing across that call.
+    interface_methods = quote
+        Base.@generated function Hsm._event_state_switch!(
+            ::Base.Val{Handlers}, ::Base.Val{Defaults}, sm::$struct_name, state, event, arg,
+        ) where {Handlers,Defaults}
+            return Hsm._event_state_switch_body(Handlers, Defaults)
+        end
+        Base.@generated function Hsm._event_name_switch!(
+            ::Base.Val{Names}, sm::$struct_name, state, event, arg,
+        ) where {Names}
+            return Hsm._event_name_switch_body(Names)
+        end
+    end
 
     # Internal concrete storage used for history and reentrancy enforcement.
     push!(interface_methods.args,

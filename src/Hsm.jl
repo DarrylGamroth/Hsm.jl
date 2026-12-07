@@ -303,31 +303,38 @@ implementation does nothing.
     defaults = ValSplit.valarg_params(
         _on_event_fallback!, Tuple{Family,Val,Symbol,Payload}, 2, Symbol,
     )
-    return _event_by_state!(Val(handlers), Val(defaults), sm, state, event, arg)
+    return _event_state_switch!(Val(handlers), Val(defaults), sm, state, event, arg)
 end
 
-@generated function _event_by_state!(
-    ::Val{HANDLERS}, ::Val{DEFAULTS}, sm, state, event, arg,
-) where {HANDLERS,DEFAULTS}
-    names = union(HANDLERS, DEFAULTS)
-    other = :(_on_event_fallback!(sm, state, event, arg))
+function _event_state_switch_body(handlers, defaults)
+    names = union(handlers, defaults)
+    other = :($_on_event_fallback!(sm, state, event, arg))
     return foldr(names; init=other) do name, next
-        literal = QuoteNode(name)
-        :(state === $literal ? on_event!(sm, Val($literal), event, arg) : $next)
+        :(state === $(QuoteNode(name)) ? $on_event!(sm, $(Val(name)), event, arg) : $next)
     end
 end
 
 @inline function _event_by_name!(sm::SM, state::S, event, arg) where {SM,S<:Val}
     names = ValSplit.valarg_params(on_event!, Tuple{SM,S,Val,Core.Typeof(arg)}, 3, Symbol)
-    return _event_by_name!(Val(names), sm, state, event, arg)
+    return _event_name_switch!(Val(names), sm, state, event, arg)
 end
 
-@generated function _event_by_name!(::Val{NAMES}, sm, state, event, arg) where {NAMES}
-    other = :(_on_event_fallback!(sm, state, event, arg))
-    return foldr(NAMES; init=other) do name, next
-        literal = QuoteNode(name)
-        :(event === $literal ? on_event!(sm, state, Val($literal), arg) : $next)
+function _event_name_switch_body(names)
+    other = :($_on_event_fallback!(sm, state, event, arg))
+    return foldr(names; init=other) do name, next
+        :(event === $(QuoteNode(name)) ? $on_event!(sm, state, $(Val(name)), arg) : $next)
     end
+end
+
+# Manual machines using handler macros also have a default switch.
+@generated function _event_state_switch!(
+    ::Val{Handlers}, ::Val{Defaults}, sm, state, event, arg,
+) where {Handlers,Defaults}
+    return _event_state_switch_body(Handlers, Defaults)
+end
+
+@generated function _event_name_switch!(::Val{Names}, sm, state, event, arg) where {Names}
+    return _event_name_switch_body(Names)
 end
 
 # --- Tracing hooks (internal, opt-in via multiple dispatch) ---

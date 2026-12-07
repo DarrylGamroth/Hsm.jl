@@ -68,7 +68,7 @@ A throwing end-trace callback on a standalone `transition!` can still leave
 completion pending. The regression for a handler that throws after firing an
 edge covers `dispatch!`.
 
-The full Hsm suite passed 1,318 assertions in each of four runs on x86-64
+The full Hsm suite passed 1,321 assertions in each of four runs on x86-64
 Linux with one Julia thread and the standard system image. Julia 1.10.14 and
 1.13.4 each ran with registered ValSplit 0.1.2 and with patch `feeee09`.
 In the registered-dependency HSM-PERF-001 checks, a warmed Julia 1.10.14
@@ -84,8 +84,27 @@ A separate `dispatch!(::Probe, ::Symbol, ::Int)` measurement alternated a
 declined leaf event handled by an ancestor's choice and an event returning
 to the starting leaf. Entry, exit, and effect callbacks checked `current(sm)`.
 After 1,500 warmup cycles, each of three batches of 100,000 dispatches had
-zero bytes and zero allocations. Batch means were 64–72 ns/event on 1.10.14
+zero bytes and zero allocations. Batch means were 65–67 ns/event on 1.10.14
 and 19–21 ns/event on 1.13.4. These are single-machine timings.
+
+Each concrete `@hsmdef` type owns its state and event switch methods. This
+keeps a call from one machine type's handler into another machine type's
+`dispatch!` from boxing the payload or result in the tested paths.
+`test_nested_dispatch_allocations.jl` exercises two concrete types in the
+same abstract family, with a shared payload type and ancestor handling.
+The warmed cycle allocated zero bytes on both Julia versions. Dispatch from
+a handler to a **different instance of the same concrete type** has a known
+limitation. A separate three-event cycle allocated 96 bytes on 1.10.14 and
+48 bytes on 1.13.4. The same cycle allocated 768 bytes on 1.13.4 with Hsm
+0.3.3. Recursive dispatch to the active instance remains an error.
+
+An isolated comparison against Hsm 0.3.3 ran the RTC MediaSession and HSM
+allocation tests at RTC commit `9e23f865`, on Julia 1.13.4 with ValSplit
+`feeee09`. Both versions passed all 8,148 assertions. The replay matched
+6,485 state observations and 587 delivered replies byte for byte. All 22
+payload scenarios and eight Stop/Quit cases measured zero bytes and zero
+allocations from warmed owner-side submission through reply delivery. The
+Stop/Quit cases cover Ready and Running on both startup paths.
 
 On Julia 1.13.4, importing a downstream handler package updated dispatch on
 existing instances with both registered ValSplit 0.1.2 and patched
