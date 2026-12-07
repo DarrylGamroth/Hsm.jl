@@ -3,9 +3,6 @@ using DispatchMachine: DispatchMachine, Machine, dispatch_event!
 using Libdl: dllist
 using Test: @test, @testset
 
-const VALSPLIT_VARIANT = only(ARGS)
-VALSPLIT_VARIANT in ("registered", "patched") || error("Unknown ValSplit variant: $VALSPLIT_VARIANT")
-
 function assert_package_image(mod)
     image = Base.pkgorigins[Base.PkgId(mod)].cachepath
     @test image isa String
@@ -39,11 +36,9 @@ end
 @testset "Load the machine image" begin
     @test !any(pkg -> pkg.name == "DispatchHandlers", keys(Base.loaded_modules))
     assert_package_image(DispatchMachine)
-    if VALSPLIT_VARIANT == "patched"
-        # Inspect the cache before constructing a machine or dispatching an event.
-        for payload in (Int, Float64, String)
-            @test has_cached_native_code(dispatch_event!, Tuple{Machine,Symbol,payload})
-        end
+    # Inspect the cache before constructing a machine or dispatching an event.
+    for payload in (Int, Float64, String)
+        @test has_cached_native_code(dispatch_event!, Tuple{Machine,Symbol,payload})
     end
 end
 

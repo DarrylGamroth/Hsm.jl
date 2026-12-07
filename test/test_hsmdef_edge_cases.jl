@@ -1,6 +1,5 @@
 using Test
 using Hsm
-using ValSplit
 
 @testset "Edge Cases and Error Handling" begin
 

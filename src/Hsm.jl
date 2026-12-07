@@ -1,6 +1,7 @@
 module Hsm
 
-using ValSplit
+include("../vendor/ValSplit/src/ValSplit.jl")
+using .ValSplit
 import Tricks
 
 # Include the original macros file

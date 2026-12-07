@@ -43,6 +43,10 @@ using Pkg
 Pkg.add("Hsm")
 ```
 
+Hsm ships its patched value-splitting code as `Hsm.ValSplit`. If you also
+use the standalone ValSplit package in the same module, use `import ValSplit`
+for that package and `Hsm.ValSplit` for Hsm's copy.
+
 ## Quick Start
 
 ### Simple State Machine
