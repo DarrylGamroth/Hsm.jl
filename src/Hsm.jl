@@ -1,6 +1,7 @@
 module Hsm
 
 using ValSplit
+import Tricks
 
 # Include the original macros file
 include("macros.jl")
@@ -284,14 +285,63 @@ implementation does nothing.
 @inline _on_event_fallback!(sm, ::Val{STATE}, event::Symbol, arg) where {STATE} =
     _on_event_fallback!(sm, STATE, event, arg)
 
-# ValSplit discovers the applicable names and records method dependencies.
-# The positional switch calls handlers directly to avoid boxing in ValSplit's
-# general-purpose call wrapper on Julia 1.10.
-#
-# Preserve the generated interface's admission rule. Named handlers anywhere
-# in the family and state-specific catchalls can put a state in the outer
-# switch. A mixed Val-state/Symbol-event override can intercept that state
-# once selected. The inner switch then uses the actual machine and payload.
+# The Val-state/Symbol-event method is a public extension point. Fuse the
+# state and event switches only when Julia selects Hsm's forwarding method.
+# An override or an ambiguity takes the normal dispatch path. Check in the
+# caller's world and record the lookup so a downstream method invalidates it.
+function _generate_event_forwarder_check(world, source, T, self, types)
+    signature = Tuple{typeof(on_event!), fieldtypes(T)...}
+    match = Base._which(signature; world, raise=false)
+    forwarder = match !== nothing && _is_event_forwarder(match.method)
+    ci = Tricks.create_codeinfo_with_returnvalue(
+        [Symbol("#self#"), :types], [:T], (:T,), forwarder,
+    )
+    if VERSION >= v"1.13.0-DEV"
+        # Package images verify the whole lookup, including an empty or
+        # ambiguous match set. This is the edge format used by ValSplit.
+        methods = Tricks._methods(typeof(on_event!), T, nothing, world)
+        ci.edges = Any[signature, Core.methodtable, -length(methods), signature, methods...]
+    else
+        ci.edges = if VERSION >= v"1.12.0-DEV"
+            Any[signature, Core.methodtable]
+        else
+            Any[typeof(on_event!).name.mt, signature]
+        end
+        match === nothing || push!(ci.edges, Core.Compiler.specialize_method(match))
+    end
+    return ci
+end
+
+function _is_event_forwarder(method::Method)
+    isdefined(method, :generator) && return false
+    isdefined(method, :source) && method.source !== nothing || return false
+    return any(Base.uncompressed_ast(method).code) do statement
+        Meta.isexpr(statement, :meta, 1) && statement.args[1] === :hsm_event_forwarder
+    end
+end
+
+# Lowering consumes both metadata nodes. Execution is counted in the generator above.
+@eval function _uses_event_forwarder(@nospecialize(types::Type{T})) where {T<:Tuple}
+    $(Expr(:meta, :generated, _generate_event_forwarder_check)) # COV_EXCL_LINE
+    $(Expr(:meta, :generated_only)) # COV_EXCL_LINE
+end
+
+# A tuple lists this state's named events. `nothing` preserves a mixed
+# method selected by Julia. All lookups use the concrete machine and payload.
+@inline function _state_events(::Type{SM}, ::Type{State}, ::Type{P}) where {SM,State,P}
+    _uses_event_forwarder(Tuple{SM,State,Symbol,P}) || return nothing
+    return ValSplit.valarg_params(on_event!, Tuple{SM,State,Val,P}, 3, Symbol)
+end
+
+@generated function _state_event_plan(
+    ::Val{Handlers}, ::Val{Defaults}, ::Type{SM}, ::Type{P},
+) where {Handlers,Defaults,SM,P}
+    entries = map(union(Handlers, Defaults)) do state
+        :(($(QuoteNode(state)), _state_events($SM, $(typeof(Val(state))), $P)))
+    end
+    return Expr(:tuple, entries...)
+end
+
 @inline function _event_by_state!(
     ::Type{Family}, sm, state::Symbol, event, arg::Payload,
 ) where {Family,Payload}
@@ -303,14 +353,23 @@ implementation does nothing.
     defaults = ValSplit.valarg_params(
         _on_event_fallback!, Tuple{Family,Val,Symbol,Payload}, 2, Symbol,
     )
-    return _event_state_switch!(Val(handlers), Val(defaults), sm, state, event, arg)
+    # Emit both selections in the same method. Calling a separate event
+    # switch here can box the payload or result when a handler dispatches
+    # to a second instance of this concrete machine type.
+    plan = _state_event_plan(Val(handlers), Val(defaults), typeof(sm), Core.Typeof(arg))
+    return _event_state_switch!(Val(plan), sm, state, event, arg)
 end
 
-function _event_state_switch_body(handlers, defaults)
-    names = union(handlers, defaults)
+function _event_state_switch_body(plan)
     other = :($_on_event_fallback!(sm, state, event, arg))
-    return foldr(names; init=other) do name, next
-        :(state === $(QuoteNode(name)) ? $on_event!(sm, $(Val(name)), event, arg) : $next)
+    return foldr(plan; init=other) do (state_name, events), next
+        state_tag = Val(state_name)
+        call = if events === nothing
+            :($on_event!(sm, $state_tag, event, arg))
+        else
+            _event_name_switch_body(events, state_tag)
+        end
+        :(state === $(QuoteNode(state_name)) ? $call : $next)
     end
 end
 
@@ -319,18 +378,16 @@ end
     return _event_name_switch!(Val(names), sm, state, event, arg)
 end
 
-function _event_name_switch_body(names)
-    other = :($_on_event_fallback!(sm, state, event, arg))
+function _event_name_switch_body(names, state=:state)
+    other = :($_on_event_fallback!(sm, $state, event, arg))
     return foldr(names; init=other) do name, next
-        :(event === $(QuoteNode(name)) ? $on_event!(sm, state, $(Val(name)), arg) : $next)
+        :(event === $(QuoteNode(name)) ? $on_event!(sm, $state, $(Val(name)), arg) : $next)
     end
 end
 
 # Manual machines using handler macros also have a default switch.
-@generated function _event_state_switch!(
-    ::Val{Handlers}, ::Val{Defaults}, sm, state, event, arg,
-) where {Handlers,Defaults}
-    return _event_state_switch_body(Handlers, Defaults)
+@generated function _event_state_switch!(::Val{Plan}, sm, state, event, arg) where {Plan}
+    return _event_state_switch_body(Plan)
 end
 
 @generated function _event_name_switch!(::Val{Names}, sm, state, event, arg) where {Names}
