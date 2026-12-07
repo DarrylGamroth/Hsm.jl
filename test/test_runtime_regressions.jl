@@ -258,6 +258,19 @@ Hsm.ancestor(::ManualSm, state::Symbol) = state === :Leaf ? :Owner : :Root
 Hsm.on_entry!(::ManualSm, ::Symbol) = nothing
 Hsm.on_exit!(sm::ManualSm, ::Symbol) = (sm.exits += 1; nothing)
 Hsm.on_initial!(sm::ManualSm, ::Symbol) = (sm.initials += 1; Hsm.EventHandled)
+function Hsm.on_event!(sm::ManualSm, state::Symbol, event::Symbol, arg)
+    if state === :Leaf && event === :Leave
+        Hsm.transition!(sm, :Outside)
+        return Hsm.EventNotHandled
+    end
+    return Hsm.EventHandled
+end
+
+# The enclosing test loops choose a callable at runtime. Measure inside a
+# concrete specialization so the loop's dynamic call on Julia 1.10 is
+# outside the library's dispatch/transition allocation boundary.
+call_bytes(f::F, sm) where {F} = @allocated f(sm)
+call_allocations(f::F, sm) where {F} = @allocations f(sm)
 end
 
 @testset "Runtime semantic regressions" begin
@@ -340,6 +353,10 @@ end
         end
     end
     @testset "Manual Symbol interfaces retain dynamic transitions" begin
+        declined = fixtures.ManualSm(:Leaf, :Leaf, 0, 0)
+        @test_throws Hsm.HsmEventError Hsm.dispatch!(declined, :Leave)
+        @test Hsm.current(declined) === Hsm.source(declined) === :Outside
+
         sm = fixtures.ManualSm(:Leaf, :Leaf, 0, 0)
         @test Hsm.transition!(sm, :Owner) === Hsm.EventHandled
         @test Hsm.current(sm) === :Owner
@@ -364,10 +381,10 @@ end
             sm = fixtures.ancestor(true)
             @test @inferred(up(sm)) === Hsm.EventHandled
             sm = fixtures.ancestor(true)
-            @test @allocated(up(sm)) == 0
+            @test fixtures.call_bytes(up, sm) == 0
             @test Hsm.current(sm) === :Done
             sm = fixtures.ancestor(true)
-            @test @allocations(up(sm)) == 0
+            @test fixtures.call_allocations(up, sm) == 0
             @test Hsm.current(sm) === :Done
         end
         for restore in (fixtures.shallow!, fixtures.deep!, fixtures.dynamic_deep!)
@@ -376,10 +393,10 @@ end
             sm = setup()
             @test @inferred(restore(sm)) === Hsm.EventHandled
             sm = setup()
-            @test @allocated(restore(sm)) == 0
+            @test fixtures.call_bytes(restore, sm) == 0
             @test Hsm.current(sm) === (restore === fixtures.shallow! ? :Leaf : :Branch)
             sm = setup()
-            @test @allocations(restore(sm)) == 0
+            @test fixtures.call_allocations(restore, sm) == 0
             @test Hsm.current(sm) === (restore === fixtures.shallow! ? :Leaf : :Branch)
         end
     end

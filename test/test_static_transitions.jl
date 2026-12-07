@@ -5,6 +5,17 @@ using Hsm
     @test Hsm._static_descendant_states(
         Val((:Root, :Child)), Val(((:Child, :Root),)), Val(:Root)
     ) === (:Child,)
+    # A downstream declaration cannot give an inherited state a second parent.
+    @abstracthsmdef TopologyFamily
+    @statedef TopologyFamily :Parent
+    @statedef TopologyFamily :Child :Parent
+    @hsmdef mutable struct ConflictingParents <: TopologyFamily end
+    @statedef ConflictingParents :Child :Root
+    @test_throws Hsm.HsmStateError ConflictingParents()
+    @test_throws Hsm.HsmStateError Hsm._static_descendant_states(
+        Val(Hsm._registered_states(ConflictingParents)),
+        Val(Hsm._state_parent_pairs(ConflictingParents)), Val(:Root),
+    )
 end
 
 @testset "Static transition specialization" begin
@@ -103,6 +114,10 @@ end
 
     Hsm.ancestor(::ManualHierarchySm, ::Val{:ManualA}) = :Root
     Hsm.ancestor(::ManualHierarchySm, ::Val{:ManualB}) = :Root
+    Hsm.ancestor(::ManualHierarchySm, ::Val{:BadInitial}) = :Root
+    @on_initial function (sm::ManualHierarchySm, ::BadInitial)
+        return Hsm.EventNotHandled
+    end
 
     @on_initial function (sm::ManualHierarchySm, ::Root)
         return Hsm.transition!(sm, :ManualA)
@@ -111,11 +126,31 @@ end
     @on_event function (sm::ManualHierarchySm, ::ManualA, ::ManualMove, arg)
         return Hsm.transition!(sm, :ManualB)
     end
+    @on_event function (sm::ManualHierarchySm, ::ManualB, ::Recall, arg)
+        return Hsm.transition_history!(sm, :ManualA, Hsm.DeepHistory())
+    end
+    @on_event function (sm::ManualHierarchySm, ::ManualB, ::Choose, arg)
+        return @choice sm :Root begin
+            if true
+                Hsm.transition!(sm, :ManualA)
+            else
+                Hsm.transition!(sm, :ManualB)
+            end
+        end
+    end
 
     manual = ManualHierarchySm()
     @test Hsm.current(manual) === :ManualA
     @test Hsm.dispatch!(manual, :ManualMove) === Hsm.EventHandled
     @test Hsm.current(manual) === :ManualB
+    # Ordinary edges support a Symbol-only hierarchy. History and choice
+    # require registered states and must reject these edges before traversal.
+    for event in (:Recall, :Choose)
+        @test_throws Hsm.HsmStateError Hsm.dispatch!(manual, event)
+        @test Hsm.current(manual) === Hsm.source(manual) === :ManualB
+    end
+    @test_throws Hsm.HsmEventError Hsm.transition!(manual, :BadInitial)
+    @test Hsm.current(manual) === Hsm.source(manual) === :BadInitial
 
     # Once a hierarchy is registered, an out-of-graph stored state is machine
     # corruption rather than a reason to re-enter the dynamic transition path.

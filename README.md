@@ -243,13 +243,24 @@ containerized renderer to produce a non-empty SVG document.
 - An event handler that performs its effect and returns `EventHandled` without
   calling `transition!` represents an internal Transition. No State is exited
   or entered.
+- Return `EventNotHandled` to let the parent try an event when a guard
+  declines it. A handler that fires an edge must return `EventHandled`, which
+  is also the return value of `transition!`. Returning a miss after a fired
+  edge, or returning a value such as `nothing`, raises `HsmEventError`.
+  A legacy hand-written machine without transition-phase storage can detect
+  a declined edge only when its endpoint changes.
 - A Transition from a composite source to one of its descendants is local.
   Active descendants below the source are exited, but the source composite is
   not exited and re-entered. Hsm.jl does not currently provide a way to request
   an external Transition for that same source/target topology.
 - A source-to-itself Transition is external, so its exit and entry Behaviors
   run.
-- `current` and `source` are read-only public queries. The qualified
+- `current(sm)` reports the innermost active state throughout traversal.
+  An exit sees the state being exited. The effect sees the deepest state
+  still active, or `:Root` if all user states have exited. Each entry sees
+  its own state, and a choice guard sees the choice's owner.
+- `source(sm)` identifies the state whose handler is being tried. After
+  dispatch, it equals `current(sm)`. Both queries are read-only. The qualified
   `Hsm.current!` and `Hsm.source!` functions remain available only as internal
   extension hooks for generated and legacy manually implemented machines; they
   are not exported and application code must not mutate execution state.

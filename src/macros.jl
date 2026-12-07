@@ -1082,96 +1082,35 @@ function generate_state_behavior_registration(
     end
 end
 
-# Generate handler for Any event types using ValSplit macro
+# A catchall is the fallback of its state's event switch. Store it separately
+# so a named event with an inapplicable payload can still use the catchall.
 function generate_any_event_handler(smarg, smtype, new_args, full_body, event_name, is_any_state, state_name, method_where_clause)
-    if is_any_state
-        signature = Expr(:call, :(Hsm._on_event_fallback!),
-            Expr(:(::), smarg, smtype),
-            Expr(:(::), state_name, :Symbol),
-            Expr(:(::), event_name, :Symbol),
-            new_args[4])
+    state = is_any_state ? Expr(:(::), state_name, :Symbol) : new_args[2]
+    machine = Expr(:(::), smarg, smtype)
+    event = Expr(:(::), event_name, :Symbol)
+    clauses = method_where_clause === nothing ? () :
+              method_where_clause isa Array ? method_where_clause : (method_where_clause,)
+    fallback = Expr(:call, GlobalRef(@__MODULE__, :_on_event_fallback!),
+        machine, state, event, new_args[4])
+    isempty(clauses) || (fallback = Expr(:where, fallback, clauses...))
+    handler = Expr(:function, fallback, full_body)
+    is_any_state && return handler
 
-        if method_where_clause !== nothing
-            where_args = method_where_clause isa Array ? method_where_clause : [method_where_clause]
-            signature = Expr(:where, signature, where_args...)
-        end
-
-        return Expr(:function, signature, full_body)
+    # Keep the catchall's mixed signature in Julia's method ordering. A
+    # downstream override can be more or less specific than that signature.
+    state_arg = gensym("state")
+    payload_arg = gensym("payload")
+    signature = Expr(:call, GlobalRef(@__MODULE__, :on_event!), machine,
+        Expr(:(::), state_arg, state.args[end]), event,
+        Expr(:(::), payload_arg, new_args[4].args[end]))
+    isempty(clauses) || (signature = Expr(:where, signature, clauses...))
+    call = Expr(:call, GlobalRef(@__MODULE__, :_event_by_name!),
+        smarg, state_arg, event_name, payload_arg)
+    wrapper = Expr(:function, signature, Expr(:block, call))
+    return quote
+        $handler
+        Base.@inline $wrapper
     end
-
-    # Determine the state argument type for ValSplit dispatch
-    state_arg = new_args[2]
-
-    # Generate the default catch-all state argument for the fallback handler
-    default_state_arg = new_args[2]
-
-    # Main ValSplit handler for dynamic event dispatch
-    main_handler = if method_where_clause !== nothing
-        # Construct function expression with where clause
-        where_args = if method_where_clause isa Array
-            method_where_clause  # It's already an array
-        else
-            [method_where_clause]  # Single expression, wrap in array
-        end
-
-        func_expr = Expr(:function,
-            Expr(:where,
-                Expr(:call, :(Hsm.on_event!),
-                    Expr(:(::), smarg, smtype),
-                    state_arg,
-                    Expr(:call, :Val, Expr(:(::), event_name, :Symbol)),
-                    new_args[4]),
-                where_args...),
-            full_body)
-
-        Expr(:macrocall,
-            GlobalRef(ValSplit, Symbol("@valsplit")),
-            LineNumberNode(@__LINE__, @__FILE__),
-            func_expr)
-    else
-        Expr(:macrocall,
-            GlobalRef(ValSplit, Symbol("@valsplit")),
-            LineNumberNode(@__LINE__, @__FILE__),
-            Expr(:function,
-                Expr(:call, :(Hsm.on_event!),
-                    Expr(:(::), smarg, smtype),
-                    state_arg,
-                    Expr(:call, :Val, Expr(:(::), event_name, :Symbol)),
-                    new_args[4]),
-                full_body
-            )
-        )
-    end
-
-    # Fallback handler that returns EventNotHandled for unhandled events
-    fallback_handler = if method_where_clause !== nothing
-        where_args = if method_where_clause isa Array
-            method_where_clause  # It's already an array
-        else
-            [method_where_clause]  # Single expression, wrap in array
-        end
-
-        Expr(:function,
-            Expr(:where,
-                Expr(:call, :(Hsm.on_event!),
-                    Expr(:(::), smarg, smtype),
-                    default_state_arg,
-                    Expr(:(::), Expr(:curly, :Val, QuoteNode(gensym("Any")))),
-                    new_args[4]),
-                where_args...),
-            Expr(:return, :(Hsm.EventNotHandled)))
-    else
-        Expr(:function,
-            Expr(:call, :(Hsm.on_event!),
-                Expr(:(::), smarg, smtype),
-                default_state_arg,
-                Expr(:(::), Expr(:curly, :Val, QuoteNode(gensym("Any")))),
-                new_args[4]),
-            Expr(:return, :(Hsm.EventNotHandled))
-        )
-    end
-
-    return Expr(:block, main_handler, fallback_handler)
 end
 
 # Generate handler for specific event types
@@ -2638,8 +2577,7 @@ end
         source_field,
     )
 
-Create Expr block defining the Hsm concrete interface methods that access struct-specific fields.
-These methods must be defined on the concrete type because each struct has unique gensym'd field names.
+Define the concrete machine's field accessors and event switches.
 """
 function create_state_machine_concrete_interface(
     struct_name,
@@ -2650,8 +2588,20 @@ function create_state_machine_concrete_interface(
     current_field,
     source_field,
 )
-    # Create the interface methods as expressions
-    interface_methods = Expr(:block)
+    # A handler can dispatch to a second machine. Giving each concrete type
+    # its own switch methods avoids boxing across that call.
+    interface_methods = quote
+        Base.@generated function Hsm._event_state_switch!(
+            ::Base.Val{Handlers}, ::Base.Val{Defaults}, sm::$struct_name, state, event, arg,
+        ) where {Handlers,Defaults}
+            return Hsm._event_state_switch_body(Handlers, Defaults)
+        end
+        Base.@generated function Hsm._event_name_switch!(
+            ::Base.Val{Names}, sm::$struct_name, state, event, arg,
+        ) where {Names}
+            return Hsm._event_name_switch_body(Names)
+        end
+    end
 
     # Internal concrete storage used for history and reentrancy enforcement.
     push!(interface_methods.args,
@@ -2838,23 +2788,12 @@ function create_state_machine_abstract_interface(interface_type)
         )
     )
 
-    # Default event handler
-    push!(interface_methods.args,
-        Expr(:macrocall,
-            GlobalRef(ValSplit, Symbol("@valsplit")),
-            LineNumberNode(@__LINE__, @__FILE__),
-            Expr(:function,
-                Expr(:where,
-                    Expr(:call, :(Hsm.on_event!),
-                        Expr(:(::), :sm, interface_type),
-                        Expr(:call, :Val, Expr(:(::), :state, :Symbol)),
-                        Expr(:call, :Val, Expr(:(::), :event, :Symbol)),
-                        Expr(:(::), :arg, :T)),
-                    :T),
-                :(Hsm._on_event_fallback!(sm, state, event, arg))
-            )
-        )
-    )
+    push!(interface_methods.args, quote
+        Base.@inline Hsm.on_event!(sm::$interface_type, state::Base.Symbol, event::Base.Symbol, arg) =
+            Hsm._event_by_state!($interface_type, sm, state, event, arg)
+        Base.@inline Hsm.on_event!(sm::$interface_type, state::Base.Val, event::Base.Symbol, arg) =
+            Hsm._event_by_name!(sm, state, event, arg)
+    end)
 
     # Default ancestor method with error
     push!(interface_methods.args,
