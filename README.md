@@ -43,9 +43,9 @@ using Pkg
 Pkg.add("Hsm")
 ```
 
-Hsm ships its patched value-splitting code as `Hsm.ValSplit`. If you also
-use the standalone ValSplit package in the same module, use `import ValSplit`
-for that package and `Hsm.ValSplit` for Hsm's copy.
+Hsm uses a patched copy of ValSplit internally. If your code uses ValSplit
+directly, declare it as a dependency and load it with `using ValSplit`
+alongside `using Hsm`.
 
 ## Quick Start
 

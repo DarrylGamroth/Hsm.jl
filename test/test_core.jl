@@ -3,6 +3,8 @@ using Hsm
 using Hsm.ValSplit: @valsplit
 
 @testset "Core functionality" begin
+    @test :ValSplit ∉ names(Hsm)
+
     # Execution state is publicly queryable, but its mutation hooks must remain
     # qualified implementation details.
     @test :current in names(Hsm)
@@ -75,7 +77,7 @@ using Hsm.ValSplit: @valsplit
 
     # Test event dispatch
     # Add a proper implementation for on_event! using ValSplit
-    ValSplit.@valsplit Hsm.on_event!(sm::TestManualSm, Val(state::Symbol), Val(event::Symbol), arg) = Hsm.EventNotHandled
+    @valsplit Hsm.on_event!(sm::TestManualSm, Val(state::Symbol), Val(event::Symbol), arg) = Hsm.EventNotHandled
     Hsm.on_event!(sm::TestManualSm, ::Val{:Root}, ::Val{:TestEvent2}, _) = Hsm.EventHandled
     result = Hsm.dispatch!(sm, :TestEvent2)
     @test result === Hsm.EventHandled
